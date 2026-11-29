@@ -1,6 +1,7 @@
 ﻿import tkinter as tk
 
 from client import api
+from client.ws_client import GameSocket
 from client.ui_style import draw_gradient, round_rect, rotated_oval
 
 WIDTH = 1000
@@ -55,7 +56,14 @@ class App(tk.Tk):
 
         self.widgets = []
         self.screen = "login"
-        self.game_ids = {}
+        self.socket = None
+        self.game_id = None
+        self.room_code = ""
+        self.table_state = None
+        self.hand = []
+        self.room_players = []
+        self.table_status = None
+        self.picked_index = -1
 
         self.bind("<Return>", self.on_enter)
         self.show_login()
@@ -342,7 +350,7 @@ class App(tk.Tk):
             return
         
         game = self.games_shown[index]
-        self.show_table()
+        self.open_table(game["id_games"], game["room_code"])
     
     def join_by_code(self, event=None):
         code = self.code_entry.get().strip().upper()
@@ -358,7 +366,7 @@ class App(tk.Tk):
         
         for game in games:
             if game["room_code"] == code:
-                self.show_table()
+                self.open_table(game["id_games"], game["room_code"])
                 return
         
         self.show_status("Комната с таким кодом не найдена")
@@ -369,8 +377,7 @@ class App(tk.Tk):
             self.show_status(error)
             return
         
-        self.refresh_games()
-        self.show_status(f"Создана комната {game['room_code']}")
+        self.open_table(game["id_games"], game["room_code"])
     
     def do_logout(self, event=None):
         api.logout()
@@ -413,105 +420,178 @@ class App(tk.Tk):
         self.canvas.create_text(x, y + 42, text=name, fill="#ffffff", font=("Segoe UI", 11, "bold"), tags=tags)
         self.canvas.create_text(x, y + 60, text=f"{count} карт", fill="#dfe8f2", font=("Segoe UI", 10, "bold"), tags=tags)
         
+    def open_table(self, game_id, room_code):
+        token = api.get_token()
+        if token is None:
+            self.show_status("Сначала войдите")
+            return
+        
+        self.game_id = game_id
+        self.room_code = room_code
+        self.table_state = None 
+        self.hand = []
+        self.room_players = []
+        self.table_state = None
+        
+        self.socket = GameSocket(game_id, token)
+        self.socket.connect()
+        
+        self.show_table()
+        self.after(100, self.read_socket)
+    
+    def read_socket(self):
+        if self.socket is None:
+            return
+        while not self.socket.queue.empty():
+            message = self.socket.queue.get()
+            self.handle_message(message)
+        self.after(100, self.read_socket)
+        
+    def handle_message(self, message):
+        kind = message.get("type")
+        
+        if kind == "room":
+            self.room_players = message["players"]
+            if self.screen == "table":
+                self.show_table()
+            
+        elif kind == "state":
+            self.table_state = message["state"]
+            self.hand = message["hand"]
+            if self.screen == "table":
+                self.show_table()
+        
+        elif kind == "error":
+            self.set_status(message["message"])
+            
+        elif kind == "closed":
+            self.set_status("Соединение закрыто")
+
+    def set_status(self, text):
+        if self.table_status is not None:
+            self.canvas.itemconfig(self.table_status, text=text)
+            
+    def is_host(self):
+        return len(self.room_players) > 0 and self.room_players[0] == self.username
+                
     def show_table(self, event=None):
         self.clear_screen()
         self.screen = "table"
-        self.selected_card = -1
-        self.table_color = "red"
-
-        players = [
-            {"name": "Аня", "count": 7},
-            {"name": "Богдан", "count": 5},
-            {"name": "Вера", "count": 3},
-        ]
-        top = {"color": "red", "value": "7"}
-        deck_left = 46
-        self.table_hand = [
-            {"color": "red", "value": "3"},
-            {"color": "yellow", "value": "7"},
-            {"color": "green", "value": "skip"},
-            {"color": "blue", "value": "1"},
-            {"color": "red", "value": "7"},
-            {"color": "black", "value": "wild"},
-            {"color": "yellow", "value": "draw2"},
-        ]
+        self.table_status = None
 
         self.canvas.create_rectangle(0, 0, WIDTH, HEIGHT, fill="#2f7d4f", outline="", tags="screen")
         self.canvas.create_oval(90, 70, 910, 580, outline="#378a58", width=36, tags="screen")
 
         self.canvas.create_rectangle(0, 0, WIDTH, 56, fill="#1f2a37", outline="", tags="screen")
-        self.canvas.create_text(20, 28, text="комната ABCD", anchor="w", fill="#b9c6d6", font=("Segoe UI", 12), tags="screen")
-        self.canvas.create_text(500, 28, text="Твой ход", fill="#8fe0a8", font=("Segoe UI", 13, "bold"), tags="screen")
-        self.canvas.create_text(980, 28, text=self.username, anchor="e", fill="#ffffff", font=("Segoe UI", 12, "bold"), tags=("screen", "leave"))
+        self.canvas.create_text(20, 28, text=f"комната {self.room_code}", anchor="w", fill="#b9c6d6", font=("Segoe UI", 12), tags="screen")
+        self.canvas.create_text(980, 28, text=f"{self.username} · выйти", anchor="e", fill="#ffffff", font=("Segoe UI", 12, "bold"), tags=("screen", "leave"))
         self.canvas.tag_bind("leave", "<Button-1>", self.show_lobby_again)
 
-        self.draw_player(500, 96, players[1]["name"], players[1]["count"])
-        self.draw_player(120, 290, players[2]["name"], players[2]["count"])
-        self.draw_player(880, 290, players[0]["name"], players[0]["count"])
+        if self.table_state is None:
+            self.draw_waiting()
+        else:
+            self.draw_table()
+
+    def draw_waiting(self):
+        self.canvas.create_text(500, 240, text="Ждём игроков", fill="#ffffff", font=("Segoe UI", 24, "bold"), tags="screen")
+
+        y = 300
+        for name in self.room_players:
+            self.canvas.create_text(500, y, text=name, fill="#dfe8f2", font=("Segoe UI", 14), tags="screen")
+            y += 28
+
+        if self.is_host() and len(self.room_players) >= 2:
+            self.canvas_button(400, 440, 600, 492, "Начать игру", GREEN, "#ffffff", "start_btn", self.send_start)
+
+        self.table_status = self.canvas.create_text(500, 520, text="", fill="#e6f0e9", font=("Segoe UI", 12), tags="screen")
+
+    def draw_table(self):
+        state = self.table_state
+        players = state["players"]
+
+        others = []
+        for player in players:
+            if player["name"] != self.username:
+                others.append(player)
+
+        places = [(500, 96), (120, 290), (880, 290)]
+        for i in range(len(others)):
+            if i < len(places):
+                self.draw_player(places[i][0], places[i][1], others[i]["name"], others[i]["count"])
 
         self.canvas.create_rectangle(292, 248, 382, 380, fill="#3d4650", outline="", tags="screen")
         self.canvas.create_rectangle(286, 242, 376, 374, fill="#59636e", outline="", tags="screen")
         self.canvas.create_rectangle(280, 236, 370, 368, fill="#6b7682", outline="", tags="screen")
-        self.canvas.create_text(325, 300, text=str(deck_left), fill="#ffffff", font=("Segoe UI", 20, "bold"), tags="screen")
+        self.canvas.create_text(325, 300, text=str(state["deck"]), fill="#ffffff", font=("Segoe UI", 20, "bold"), tags="screen")
         self.canvas.create_text(325, 402, text="Колода", fill="#dfe8f2", font=("Segoe UI", 10), tags="screen")
 
+        top = state["top"]
         label = VALUE_LABELS.get(top["value"], top["value"])
         self.draw_card(430, 232, 100, 145, top["color"], label)
 
-        self.color_dot = self.canvas.create_oval(556, 246, 578, 268, fill=CARD_COLORS[self.table_color], outline="#ffffff", width=2, tags="screen")
-        self.color_label = self.canvas.create_text(586, 257, text=COLOR_NAMES[self.table_color], anchor="w", fill="#ffffff", font=("Segoe UI", 11, "bold"), tags="screen")
+        color = state["color"]
+        self.canvas.create_oval(556, 246, 578, 268, fill=CARD_COLORS[color], outline="#ffffff", width=2, tags="screen")
+        self.canvas.create_text(586, 257, text=COLOR_NAMES[color], anchor="w", fill="#ffffff", font=("Segoe UI", 11, "bold"), tags="screen")
 
-        self.table_status = self.canvas.create_text(500, 428, text="Твой ход. Выбери карту", fill="#e6f0e9", font=("Segoe UI", 12), tags="screen")
+        current = players[state["turn"]]
+        if current["name"] == self.username:
+            turn_text = "Твой ход"
+        else:
+            turn_text = f"Ход: {current['name']}"
+        self.canvas.create_text(500, 28, text=turn_text, fill="#8fe0a8", font=("Segoe UI", 13, "bold"), tags="screen")
+
+        if state["finished"]:
+            status_text = f"Победил {state['winner']}"
+        elif current["name"] == self.username:
+            status_text = "Кликни карту, чтобы сходить"
+        else:
+            status_text = "Ждём хода соперника"
+
+        self.table_status = self.canvas.create_text(500, 428, text=status_text, fill="#e6f0e9", font=("Segoe UI", 12), tags="screen")
 
         self.draw_hand()
 
-        self.canvas_button(30, 470, 200, 516, "Взять карту", GREEN, "#ffffff", "draw_btn", self.show_status_stub)
-        self.canvas_button(30, 520, 200, 572, "Пас", "#ffffff", "#4a5a6a", "pass_btn", self.show_status_stub, outline="#c9d3e3")
+        self.canvas_button(30, 470, 200, 516, "Взять карту", GREEN, "#ffffff", "draw_btn", self.send_draw)
+        self.canvas_button(30, 520, 200, 572, "Пас", "#ffffff", "#4a5a6a", "pass_btn", self.send_pass, outline="#c9d3e3")
 
-        self.canvas.create_oval(862, 496, 958, 592, fill="#c0281f", outline="#ffffff", width=4, tags="screen")
-        self.canvas.create_text(910, 552, text="UNO", fill="#ffffff", font=("Segoe UI", 18, "bold"), tags="screen")
-        
+        self.canvas.create_oval(862, 496, 958, 592, fill="#c0281f", outline="#ffffff", width=4, tags=("screen", "uno"))
+        self.canvas.create_text(910, 552, text="UNO", fill="#ffffff", font=("Segoe UI", 18, "bold"), tags=("screen", "uno"))
+        self.canvas.tag_bind("uno", "<Button-1>", self.send_uno) 
+    
     def draw_hand(self):
-        for i in range(len(self.table_hand)):
+        for i in range(len(self.hand)):
             self.canvas.delete(f"hcard{i}")
-        count = len(self.table_hand)
+
+        count = len(self.hand)
         step = 64
         card_w = 78
         card_h = 112
-        start_x = (WIDTH - (step * (count -1) + card_w)) // 2
-        
+        start_x = (WIDTH - (step * (count - 1) + card_w)) / 2
+
         for i in range(count):
-            card = self.table_hand[i]
-            x = start_x + i *step
-            y = 462
-            if i == self.selected_card:
-                y = 442
-                
+            card = self.hand[i]
+            x = start_x + i * step
             card_label = VALUE_LABELS.get(card["value"], card["value"])
-            self.draw_card(x, y, card_w, card_h, card["color"], card_label, raised=(i == self.selected_card), extra=(f"hcard{i}",))
+            self.draw_card(x, 462, card_w, card_h, card["color"], card_label, extra=(f"hcard{i}",))
             self.canvas.tag_bind(f"hcard{i}", "<Button-1>", self.click_card)
-    
+
     def click_card(self, event=None):
         tags = self.canvas.gettags("current")
         index = -1
         for tag in tags:
             if tag.startswith("hcard"):
                 index = int(tag[5:])
-        
+
         if index < 0:
             return
-        
-        self.selected_card = index
-        self.canvas.delete("picker")
-        self.draw_hand()
-        
-        card = self.table_hand[index]
+
+        card = self.hand[index]
         if card["color"] == "black":
-            self.canvas.itemconfig(self.table_status, text="Выбери цвет для дикой карты")
+            self.picked_index = index
             self.draw_picker()
+            self.set_status("Выбери цвет для дикой карты")
         else:
-            text = f"Выбрана карта {VALUE_LABELS.get(card['value'], card['value'])}, цвет {COLOR_NAMES[card['color']]}"
-            self.canvas.itemconfig(self.table_status, text=text)
+            self.socket.send({"type": "play", "index": index})
 
     def draw_picker(self):
         self.canvas.delete("picker")
@@ -523,30 +603,38 @@ class App(tk.Tk):
     
     def pick_color(self, event=None):
         tags = self.canvas.gettags("current")
-        color = None 
+        color = None
         for tag in tags:
             if tag.startswith("pick_"):
                 color = tag[5:]
-        
+
         if color is None:
             return
-        
-        self.table_color = color
-        self.selected_card = -1
+
         self.canvas.delete("picker")
-        self.show_color()
-        self.draw_hand()
-        self.canvas.itemconfig(self.table_status, text=f"Цвет: {COLOR_NAMES[color]}")
+        self.socket.send({"type": "play", "index": self.picked_index, "color": color})
         
     def show_color(self):
         self.canvas.itemconfig(self.color_dot, fill=CARD_COLORS[self.table_color])
         self.canvas.itemconfig(self.color_label, text=COLOR_NAMES[self.table_color])
                 
-    def show_status_stub(self, event=None):
-        # Заглушка для проверки
-        pass
+    def send_start(self, event=None):
+        self.socket.send({"type": "start"})
+
+    def send_draw(self, event=None):
+        self.socket.send({"type": "draw"})
+
+    def send_pass(self, event=None):
+        self.socket.send({"type": "pass"})
+
+    def send_uno(self, event=None):
+        self.socket.send({"type": "uno"})
     
     def show_lobby_again(self, event=None):
+        if self.socket is not None:
+            self.socket.close()
+            self.socket = None
+        self.table_state = None
         self.show_lobby(self.username)
     
     def show_error(self, text):

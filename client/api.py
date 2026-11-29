@@ -56,3 +56,6 @@ def create_game():
     except requests.exceptions.RequestException:
         return None, "Сервер не отвечает"
     return _read(response)
+
+def get_token():
+    return SESSION.cookies.get("session_token")
