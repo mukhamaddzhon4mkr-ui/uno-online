@@ -45,7 +45,6 @@ class Room:
         for player in self.game.players:
             if player.name == name:
                 return player
-            return player
         return None
     
     async def send_state(self):
@@ -177,7 +176,7 @@ async def handle_room(websocket, game_id, token):
             elif kind == "pass":
                 await room.pass_turn(client)
             elif kind == "uno":
-                await room.uno(client)
+                await room.say_uno(client)
             else:
                 await room.send_error(client, "Неизвестная команда")
     except WebSocketDisconnect:
