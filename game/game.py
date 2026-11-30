@@ -138,6 +138,10 @@ class Game:
             return "Колода пуста"
         
         player.take_card(card)
+        
+        if not card.can_play(self.top_card(), self.current_color):
+            self.next_turn()
+            
         return None
     
     def pass_turn(self, player):
