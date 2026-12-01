@@ -164,8 +164,14 @@ async def handle_room(websocket, game_id, token):
     
     try:
         while True:
-            data = await websocket.receive_json()
-            kind = data.get("type")
+            try:
+                data = await websocket.receive_json()
+            except WebSocketDisconnect:
+                raise
+            except Exception:
+                await room.send_error(client, "Непонятное сообщение")
+                continue
+        
             
             if kind == "start":
                 await room.start(client)

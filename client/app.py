@@ -67,6 +67,7 @@ class App(tk.Tk):
 
         self.bind("<Return>", self.on_enter)
         self.show_login()
+        self.protocol("WM_DELETE_WINDOW", self.on_close)
 
     # Общее 
 
@@ -465,10 +466,16 @@ class App(tk.Tk):
             self.set_status(message["message"])
             
         elif kind == "closed":
-            self.set_status("Соединение закрыто")
+            self.socket = None
+            if self.screen == "table":
+                self.show_lobby(self.username)
+                self.show_status("Соединение с сервером потеряно")
+                
 
     def set_status(self, text):
-        if self.table_status is not None:
+        if self.screen == "lobby":
+            self.show_status(text)
+        elif self.table_status is not None:
             self.canvas.itemconfig(self.table_status, text=text)
             
     def is_host(self):
@@ -591,7 +598,7 @@ class App(tk.Tk):
             self.draw_picker()
             self.set_status("Выбери цвет для дикой карты")
         else:
-            self.socket.send({"type": "play", "index": index})
+            self.send_to_server({"type": "play", "index": index})
 
     def draw_picker(self):
         self.canvas.delete("picker")
@@ -612,23 +619,23 @@ class App(tk.Tk):
             return
 
         self.canvas.delete("picker")
-        self.socket.send({"type": "play", "index": self.picked_index, "color": color})
+        self.send_to_server({"type": "play", "index": self.picked_index, "color": color})
         
     def show_color(self):
         self.canvas.itemconfig(self.color_dot, fill=CARD_COLORS[self.table_color])
         self.canvas.itemconfig(self.color_label, text=COLOR_NAMES[self.table_color])
                 
     def send_start(self, event=None):
-        self.socket.send({"type": "start"})
+        self.send_to_server({"type": "start"})
 
     def send_draw(self, event=None):
-        self.socket.send({"type": "draw"})
+        self.send_to_server({"type": "draw"})
 
     def send_pass(self, event=None):
-        self.socket.send({"type": "pass"})
+        self.send_to_server({"type": "pass"})
 
     def send_uno(self, event=None):
-        self.socket.send({"type": "uno"})
+        self.send_to_server({"type": "uno"})
     
     def show_lobby_again(self, event=None):
         if self.socket is not None:
@@ -636,6 +643,18 @@ class App(tk.Tk):
             self.socket = None
         self.table_state = None
         self.show_lobby(self.username)
+    
+    def on_close(self):
+        if self.socket is not None:
+            self.socket.close()
+            self.socket = None
+        self.destroy()
+        
+    def send_to_server(self, data):
+        if self.socket is None or self.socket.ws is None:
+            self.set_status("Нет соединения с сервером")
+            return
+        self.socket.send(data)
     
     def show_error(self, text):
         self.canvas.itemconfig(self.error_item, text=text)
