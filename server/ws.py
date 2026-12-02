@@ -7,7 +7,8 @@ from game.game import Game
 from game.player import Player
 from server.auth import get_user_by_token
 from server.database import engine
-from server.models import Game as DbGame
+from server.models import Game as DbGame, GamePlayer
+from server.results import save_game_result
 
 
 class Room:
@@ -16,13 +17,21 @@ class Room:
         self.room_code = room_code
         self.clients = [] # {"ws": соединение, "name": имя}
         self.game = None
+        self.saved = False
 
         
         
     async def broadcast(self, message):
-        # отправляем всем кто сидит в комнате 
+        # отправляем всем кто сидит в комнате, мёртвые соединения убираем
+        dead = []
         for client in self.clients:
-            await client["ws"].send_json(message)
+            try:
+                await client["ws"].send_json(message)
+            except Exception:
+                dead.append(client)
+
+        for client in dead:
+            self.clients.remove(client)
             
     def names(self):
         result = []
@@ -60,7 +69,20 @@ class Room:
                 "state": self.game.state_dict(),
                 "hand": hand,
             })
+    
+    def save_result(self):
+        if not self.game.finished or self.saved:
+            return
+        
+        user_ids = []
+        for client in self.clients:
+            user_ids.append(client["user_id"])
+        
+        with Session(autoflush=True, bind=engine) as db:
+            save_game_result(db, self.game_id, self.game, user_ids)
             
+        self.saved = True
+        
     async def start(self, client):
         if web_is_host(self, client) is False:
             await self.send_error(client, "Начать партию может хозяин комнаты")
@@ -86,8 +108,10 @@ class Room:
         error = self.game.play_card(player, data.get("index", -1), data.get("color"))
         if error is not None:
             await self.send_error(client, error)
-        else:
-            await self.send_state()
+            return
+        
+        self.save_result()
+        await self.send_state()
             
     async def draw(self, client):
         player = self.player_by_name(client["name"])
@@ -158,6 +182,13 @@ async def handle_room(websocket, game_id, token):
     
     client = ({"ws": websocket, "user_id": user_id, "name": username})
     room.clients.append(client)
+
+    with Session(autoflush=True, bind=engine) as db:
+        old = db.query(GamePlayer).filter(GamePlayer.id_games == game_id, GamePlayer.id_users == user_id).first()
+        if old is None:
+            row = GamePlayer(id_games=game_id, id_users=user_id, seat=len(room.clients) - 1)
+            db.add(row)
+            db.commit()
     
     await room.broadcast({"type": "room", "room_code": room_code, "players": room.names()}) 
     
@@ -171,8 +202,9 @@ async def handle_room(websocket, game_id, token):
             except Exception:
                 await room.send_error(client, "Непонятное сообщение")
                 continue
-        
-            
+
+            kind = data.get("type")
+
             if kind == "start":
                 await room.start(client)
             elif kind == "play":
