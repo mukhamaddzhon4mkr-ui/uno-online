@@ -547,8 +547,13 @@ class App(tk.Tk):
             turn_text = f"Ход: {current['name']}"
         self.canvas.create_text(500, 28, text=turn_text, fill="#8fe0a8", font=("Segoe UI", 13, "bold"), tags="screen")
 
+        pending = state.get("pending")
         if state["finished"]:
             status_text = f"Победил {state['winner']}"
+        elif pending == self.username:
+            status_text = "Скажи UNO, пока не сходил следующий"
+        elif pending is not None:
+            status_text = f"{pending} не сказал UNO - жми UNO, чтобы поймать"
         elif current["name"] == self.username:
             status_text = "Кликни карту, чтобы сходить"
         else:

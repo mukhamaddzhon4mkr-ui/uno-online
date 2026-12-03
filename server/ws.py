@@ -143,7 +143,14 @@ class Room:
             await self.send_error(client, "Партия ещё не началась")
             return
         
-        self.game.say_uno(player)
+        pending = self.game.uno_pending
+        if pending is not None and pending is not player:
+            self.game.catch_uno(pending)
+        else:
+            if not self.game.say_uno(player):
+                await self.send_error(client, "Крикнуть UNO можно только с одной картой")
+                return
+            
         await self.send_state()
         
 

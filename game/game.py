@@ -12,6 +12,7 @@ class Game:
         self.direction = 1 # 1 - по часовой; -1 - против часовой 
         self.finished = False
         self.winner = None
+        self.uno_pending = None
         
     def start_game(self):
         self.deck.shuffle()
@@ -84,6 +85,7 @@ class Game:
         if card.is_wild() and chosen_color is None:
             return "Надо выбрать цвет"
         
+        self.uno_pending = None
         player.remove_card(index)
         self.discard.append(card)
         
@@ -97,6 +99,9 @@ class Game:
             self.finished = True
             self.winner = player
             return None
+        
+        if len(player.hand) == 1 and not player.said_uno:
+            self.uno_pending = player
         
         self.apply_effect(card)
         return None
@@ -133,6 +138,7 @@ class Game:
         if player is not self.current_player():
             return "Сейчас не твой ход"
         
+        self.uno_pending = None
         card = self.take_from_deck()
         if card is None:
             return "Колода пуста"
@@ -148,16 +154,26 @@ class Game:
         # игрок взял карту и решил не ходить 
         if player is not self.current_player():
             return "Сейчас не твой ход"
+        self.uno_pending = None
         self.next_turn()
         return None
     
     def say_uno(self, player):
-        player.said_uno = True 
+        if len(player.hand) != 1:
+            return False
+        player.said_uno = True
+        if self.uno_pending is player:
+            self.uno_pending = None
+        return True
         
     def catch_uno(self, target):
-        # не сказла UNO осталось одна карта
+        # Поймали на молчании: штраф 2 карты 
+        if self.uno_pending is not target:
+            return False
+        
         if len(target.hand) == 1 and not target.said_uno:
             self.give_cards(target, 2)
+            self.uno_pending = None
             return True
         return False
     
@@ -169,7 +185,11 @@ class Game:
         winner = None
         if self.winner is not None:
             winner = self.winner.name
-            
+        
+        pending = None
+        if self.uno_pending is not None:
+            pending = self.uno_pending.name
+                
         return {
             "players": players,
             "top": self.top_card().to_dict(),
@@ -179,6 +199,7 @@ class Game:
             "finished": self.finished,
             "winner": winner,
             "deck": self.deck.left(),
+            "pending": pending,
         }
     
     def hand_list(self, player):
