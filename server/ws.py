@@ -97,6 +97,11 @@ class Room:
             
         self.game = Game(players)
         self.game.start_game()
+        with Session(autoflush=True, bind=engine) as db:
+            db_game = db.get(DbGame, self.game_id)
+            if db_game is not None:
+                db_game.status = "playing"
+                db.commit()
         await self.send_state()
         
     async def play(self, client, data):
@@ -224,7 +229,16 @@ async def handle_room(websocket, game_id, token):
                 await room.say_uno(client)
             else:
                 await room.send_error(client, "Неизвестная команда")
+    
     except WebSocketDisconnect:
         room.remove(websocket)
-        await room.broadcast({"type": "room", "players": room.names()})
+        if len(room.clients) == 0:
+            rooms.pop(game_id, None)
+            with Session(autoflush=True, bind=engine) as db:
+                db_game = db.get(DbGame, game_id)
+                if db_game is not None and db_game.status != "finished":
+                    db_game.status = "finished"
+                    db.commit()
+        else:
+            await room.broadcast({"type": "room", "players": room.names()})
            
