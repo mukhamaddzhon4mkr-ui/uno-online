@@ -11,6 +11,8 @@ class User(Base):
     id_users = Column(Integer, primary_key=True, autoincrement=True)
     username = Column(Text, nullable = False, unique = True)
     password_hash = Column(Text, nullable = False)
+    nickname = Column(Text, nullable=True) # ник для показа, логин не меняется
+    avatar = Column(Text, nullable=True) # профиль картинка в base
     created_at = Column(DateTime, default = datetime.now)
     
 class UserSession(Base):

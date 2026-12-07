@@ -6,7 +6,7 @@ from server.auth import hash_password, check_password, make_token, get_user_by_t
 from server.database import engine, create_tables
 from server.models import User, UserSession, Game, GamePlayer
 from server.rooms import make_unique_code
-from server.schemas import UserIn
+from server.schemas import UserIn, ProfileIn
 from server.ws import handle_room
 
 
@@ -25,7 +25,7 @@ def register(data: UserIn):
         if old is not None:
             raise HTTPException(status_code=400, detail="Такой логин уже занят")
         
-        user = User(username=data.username, password_hash=hash_password(data.password))
+        user = User(username=data.username, nickname=data.username, password_hash=hash_password(data.password))
         db.add(user)
         try:
             db.commit()
@@ -33,7 +33,7 @@ def register(data: UserIn):
             db.rollback()
             raise HTTPException(status_code=400, detail="Такой логин уже занят")
         
-        return {"id_users": user.id_users, "username": user.username}
+        return {"id_users": user.id_users, "username": user.username, "nickname": user.nickname}
     
 
 @app.post("/login")
@@ -45,12 +45,13 @@ def login(data: UserIn, response: Response):
         
         token = make_token()
         username = user.username
+        nickname = user.nickname or user.username
         session = UserSession(token=token, id_users=user.id_users)
         db.add(session)
         db.commit()
         
     response.set_cookie(key="session_token", value=token, httponly=True, max_age=3600, samesite="lax")
-    return {"status": "ok", "username": username}
+    return {"status": "ok", "username": username, "nickname": nickname}
 
 @app.get("/me")
 def me(session_token: str | None = Cookie(default=None)):
@@ -63,7 +64,33 @@ def me(session_token: str | None = Cookie(default=None)):
             raise HTTPException(status_code=401, detail="Сессия не найдена")
         
         user = db.get(User, session.id_users)
-        return {"id_users": user.id_users, "username": user.username}
+        return {"id_users": user.id_users, "username": user.username, "nickname": user.nickname or user.username, "avatar": user.avatar}
+
+@app.post("/profile")
+def update_profile(data: ProfileIn, session_token: str | None = Cookie(default=None)):
+    if session_token is None:
+        raise HTTPException(status_code=401, detail="Ты не вошёл")
+    
+    with Session(autoflush=True, bind=engine) as db:
+        user = get_user_by_token(db, session_token)
+        if user is None:
+            raise HTTPException(status_code=401, detail="Сессия не найдена")
+        
+        old = db.query(User).filter(User.nickname == data.nickname, User.id_users != user.id_users).first()
+        if old is not None:
+            raise HTTPException(status_code=400, detail="Такой ник уже занят")
+        
+        user.nickname = data.nickname
+        if data.avatar is not None:
+            user.avatar = data.avatar
+        
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(status_code=400, detail="Такой ник уже занят")
+        
+        return {"id_users": user.id_users, "username": user.username, "nickname": user.nickname, "avatar": user.avatar}
 
 @app.post("/logout")
 def logout(response: Response, session_token: str | None = Cookie(default=None)):
@@ -111,7 +138,7 @@ def list_games():
             result.append({
                 "id_games": game.id_games,
                 "room_code": game.room_code,
-                "host": host.username,
+                "host": host.nickname or host.username,
                 "players": len(players),
                 "status": game.status,
             })

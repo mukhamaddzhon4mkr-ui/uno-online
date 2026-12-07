@@ -1,4 +1,8 @@
 ﻿import tkinter as tk
+import base64
+import os
+import tempfile
+from tkinter import filedialog
 
 from client import api
 from client.ws_client import GameSocket
@@ -64,6 +68,10 @@ class App(tk.Tk):
         self.room_players = []
         self.table_status = None
         self.picked_index = -1
+        self.username = ""
+        self.nickname = ""
+        self.avatar_b64 = None
+        self.avatar_photos = {}
 
         self.bind("<Return>", self.on_enter)
         self.show_login()
@@ -104,8 +112,121 @@ class App(tk.Tk):
         self.add_widget(entry, x=x, y=y, width=268, height=38)
         return entry
 
-    # Экран входа 
+    def refresh_avatar(self):
+        data, error = api.me()
+        if error is not None:
+            return
+        self.username = data["username"]
+        self.nickname = data.get("nickname") or data["username"]
+        self.avatar_b64 = data.get("avatar")
+        
+    def load_avatar(self, size):
+        if size in self.avatar_photos:
+            return self.avatar_photos[size]
+        
+        try: 
+            raw = base64.b64decode(self.avatar_b64)
+            path = os.path.join(tempfile.gettempdir(), "uno_avatar.png")
+            with open(path, "wb") as file:
+                file.write(raw)
+            
+            image = tk.PhotoImage(file=path)
+            step = max(1, int(max(image.width(), image.height()) / size))
+            image = image.subsample(step, step)
+            self.avatar_photos[size] = image
+            return image
+        except Exception:
+            return None 
+        
+    def draw_avatar_icon(self, x, y, size):
+        if self.avatar_b64 is not None:
+            image = self.load_avatar(size) 
+            if image is not None:
+                self.canvas.create_image(x, y, image=image, tags="screen")
+                return
+            
+        self.canvas.create_oval(x - size / 2, y - size / 2, x + size / 2, y + size / 2, fill="#4a5a6a", outline="", tags="screen")
+        letter = "?"
+        if self.nickname:
+            letter = self.nickname[0].upper()
+        self.canvas.create_text(x, y, text=letter, fill="#ffffff", font=("Segoe UI", 13, "bold"), tags="screen")
+            
+    def show_profile(self, event=None):
+        self.clear_screen()
+        self.screen="profile"
+        
+        self.draw_logo()
+        round_rect(self.canvas, 520, 70, 880, 540, 18, fill="#ffffff", outline="", tags="screen")
+        round_rect(self.canvas, 520, 70, 880, 86, 8, fill="#43b96a", outline="", tags="screen")
+        self.canvas.create_rectangle(520, 80, 880, 86, fill="#43b96a", outline="", tags="screen")
+        
+        self.canvas.create_text(548, 110, text="Профиль", anchor="nw", fill=INK, font=("Segoe UI", 24, "bold"), tags="screen")
+        self.canvas.create_text(548, 152, text="Ник и фото видят другие игроки", anchor="nw", fill=GREY, font=("Segoe UI", 11), tags="screen")
 
+        self.draw_avatar_icon(700, 212, 90)
+        self.canvas.create_text(700, 272, text="фото до 500 КБ, PNG", fill="#9aa9b8", font=("Segoe UI", 9), tags="screen")
+
+        self.canvas.create_text(548, 292, text="Ник", anchor="nw", fill="#4a5a6a", font=("Segoe UI", 10, "bold"), tags="screen")
+        self.profile_username = self.make_entry(548, 310)
+        self.profile_username.insert(0, self.nickname)
+
+        self.error_item = self.canvas.create_text(548, 366, text="", anchor="nw", fill=RED, font=("Segoe UI", 10), tags="screen")
+
+        self.canvas_button(548, 390, 700, 440, "Выбрать фото", "#ffffff", BLUE, "photo_btn", self.choose_avatar, outline="#c9d3e3")
+        self.canvas_button(712, 390, 852, 440, "Сохранить", GREEN, "#ffffff", "save_btn", self.save_profile)
+        self.canvas_button(548, 456, 852, 500, "Назад", "#ffffff", BLUE, "back_btn", self.close_profile, outline="#c9d3e3")
+
+        self.profile_username.focus_set()
+    
+    def choose_avatar(self, event=None):
+        path = filedialog.askopenfilename(filetypes=[("Картинка PNG", "*.png")])
+        if not path: 
+            return
+        
+        with open(path, "rb") as file:
+            raw = file.read()
+            
+        if len(raw) > 500 * 1024:
+            self.show_error("Файл больше 500 КБ, выбери поменьше")
+            return
+        
+        name = self.profile_username.get().strip()
+        self.avatar_b64 = base64.b64encode(raw).decode("utf-8")
+        self.avatar_photos = {}
+        self.show_profile()
+        
+        self.profile_username.delete(0, "end")
+        self.profile_username.insert(0, name)
+        self.show_error("Фото выбрано, нажми Сохранить")
+    
+    def save_profile(self, event=None):
+        nickname = self.profile_username.get().strip()
+        if len(nickname) < 2:
+            self.show_error("Ник минимум 2 символа")
+            return
+        
+        data, error = api.update_profile(nickname, self.avatar_b64)
+        if error is not None:
+            self.show_error(error)
+            return
+        
+        self.username = data["username"]
+        self.nickname = data["nickname"]
+        self.avatar_b64 = data["avatar"]
+        self.avatar_photos = {}
+        self.show_lobby(self.nickname)
+        self.show_status("Профиль сохранён")
+
+    def close_profile(self, event=None):
+        self.show_lobby(self.nickname)
+        
+    @staticmethod
+    def short_name(name):
+        if len(name) > 12:
+            return name[:12] + "…"
+        return name
+    
+    # Экран входа 
     def show_login(self, event=None):
         self.clear_screen()
         self.screen = "login"
@@ -174,7 +295,7 @@ class App(tk.Tk):
             self.show_error(error)
             return
 
-        self.show_lobby(data["username"])
+        self.show_lobby(data.get("nickname") or data["username"])
 
     # экран регистрации 
 
@@ -241,21 +362,26 @@ class App(tk.Tk):
             self.show_error(error)
             return
 
-        self.show_lobby(data["username"])
+        self.show_lobby(data.get("nickname") or data["username"])
 
     # Экран лобби 
-    def show_lobby(self, username, event=None):
+    def show_lobby(self, nickname, event=None):
         self.clear_screen()
         self.screen = "lobby"
-        self.username = username
+        self.nickname = nickname
         self.games_shown = []
+        self.refresh_avatar()
+        
         
         # Шапка
         self.canvas.create_rectangle(0, 0, WIDTH, 64, fill="#2c3e50", outline="", tags="screen")
         round_rect(self.canvas, 24, 14, 62, 50, 7, fill="#d0342c", outline="", tags="screen")
         self.canvas.create_text(43, 32, text="UNO", fill="#ffffff", font=("Segoe UI", 9, "bold"), tags="screen")
         self.canvas.create_text(78, 32, text="UNO Online", anchor="w", fill="#ffffff", font=("Segoe UI", 15, "bold"), tags="screen")
-        self.canvas.create_text(930, 32, text=f"{username} · выйти", anchor="e", fill="#b9c6d6", font=("Segoe UI", 11), tags=("screen", "logout"))
+        
+        self.draw_avatar_icon(796, 32, 30)
+        self.canvas.create_text(818, 32, text=self.short_name(nickname), anchor="w", fill="#ffffff", font=("Segoe UI", 11, "bold"), tags="screen")
+        self.canvas.create_text(930, 32, text="выйти", anchor="e", fill="#b9c6d6", font=("Segoe UI", 11), tags=("screen", "logout"))
         self.canvas.tag_bind("logout", "<Button-1>", self.do_logout)
         
         # Загаловок
@@ -286,9 +412,10 @@ class App(tk.Tk):
 
         self.canvas_button(744, 358, 916, 400, "Войти по коду", "#ffffff", BLUE, "join_code_btn", self.join_by_code, outline="#c9d3e3")
         self.canvas_button(744, 412, 916, 454, "Обновить список", "#ffffff", "#4a5a6a", "refresh_btn", self.refresh_games, outline="#c9d3e3")
-
-        self.canvas.create_text(744, 486, text="Открытых игр:", anchor="nw", fill=GREY, font=("Segoe UI", 10), tags="screen")
-        self.open_count_item = self.canvas.create_text(842, 486, text="0", anchor="nw", fill=INK, font=("Segoe UI", 10, "bold"), tags="screen")
+        self.canvas_button(744, 466, 916, 508, "Профиль", "#ffffff", BLUE, "profile_btn", self.show_profile, outline="#c9d3e3")
+        
+        self.canvas.create_text(744, 530, text="Открытых игр:", anchor="nw", fill=GREY, font=("Segoe UI", 10), tags="screen")
+        self.open_count_item = self.canvas.create_text(842, 530, text="0", anchor="nw", fill=INK, font=("Segoe UI", 10, "bold"), tags="screen")
 
         self.status_item = self.canvas.create_text(60, 582, text="", anchor="w", fill="#dfe8f2", font=("Segoe UI", 11),tags="screen")
         self.refresh_games()
@@ -468,7 +595,7 @@ class App(tk.Tk):
         elif kind == "closed":
             self.socket = None
             if self.screen == "table":
-                self.show_lobby(self.username)
+                self.show_lobby(self.nickname)
                 self.show_status("Соединение с сервером потеряно")
                 
 
@@ -479,7 +606,7 @@ class App(tk.Tk):
             self.canvas.itemconfig(self.table_status, text=text)
             
     def is_host(self):
-        return len(self.room_players) > 0 and self.room_players[0] == self.username
+        return len(self.room_players) > 0 and self.room_players[0] == self.nickname
                 
     def show_table(self, event=None):
         self.clear_screen()
@@ -491,7 +618,7 @@ class App(tk.Tk):
 
         self.canvas.create_rectangle(0, 0, WIDTH, 56, fill="#1f2a37", outline="", tags="screen")
         self.canvas.create_text(20, 28, text=f"комната {self.room_code}", anchor="w", fill="#b9c6d6", font=("Segoe UI", 12), tags="screen")
-        self.canvas.create_text(980, 28, text=f"{self.username} · выйти", anchor="e", fill="#ffffff", font=("Segoe UI", 12, "bold"), tags=("screen", "leave"))
+        self.canvas.create_text(980, 28, text=f"{self.nickname} · выйти", anchor="e", fill="#ffffff", font=("Segoe UI", 12, "bold"), tags=("screen", "leave"))
         self.canvas.tag_bind("leave", "<Button-1>", self.show_lobby_again)
 
         if self.table_state is None:
@@ -518,7 +645,7 @@ class App(tk.Tk):
 
         others = []
         for player in players:
-            if player["name"] != self.username:
+            if player["name"] != self.nickname:
                 others.append(player)
 
         places = [(500, 96), (120, 290), (880, 290)]
@@ -541,7 +668,7 @@ class App(tk.Tk):
         self.canvas.create_text(586, 257, text=COLOR_NAMES[color], anchor="w", fill="#ffffff", font=("Segoe UI", 11, "bold"), tags="screen")
 
         current = players[state["turn"]]
-        if current["name"] == self.username:
+        if current["name"] == self.nickname:
             turn_text = "Твой ход"
         else:
             turn_text = f"Ход: {current['name']}"
@@ -550,11 +677,11 @@ class App(tk.Tk):
         pending = state.get("pending")
         if state["finished"]:
             status_text = f"Победил {state['winner']}"
-        elif pending == self.username:
+        elif pending == self.nickname:
             status_text = "Скажи UNO, пока не сходил следующий"
         elif pending is not None:
             status_text = f"{pending} не сказал UNO - жми UNO, чтобы поймать"
-        elif current["name"] == self.username:
+        elif current["name"] == self.nickname:
             status_text = "Кликни карту, чтобы сходить"
         else:
             status_text = "Ждём хода соперника"
@@ -647,7 +774,7 @@ class App(tk.Tk):
             self.socket.close()
             self.socket = None
         self.table_state = None
-        self.show_lobby(self.username)
+        self.show_lobby(self.nickname)
     
     def on_close(self):
         if self.socket is not None:
@@ -669,4 +796,5 @@ class App(tk.Tk):
             self.do_login()
         elif self.screen == "register":
             self.do_register()
-    
+        elif self.screen == "profile":
+            self.save_profile()

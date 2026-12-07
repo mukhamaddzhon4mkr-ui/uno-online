@@ -59,3 +59,17 @@ def create_game():
 
 def get_token():
     return SESSION.cookies.get("session_token")
+
+def me():
+    try:
+        response = SESSION.get(f"{BASE_URL}/me", timeout=5)
+    except requests.exceptions.RequestException:
+        return None, "Сервер не отвечает"
+    return _read(response)
+    
+def update_profile(nickname, avatar):
+    try:
+        response = SESSION.post(f"{BASE_URL}/profile", json={"nickname": nickname, "avatar": avatar}, timeout=10)
+    except requests.exceptions.RequestException:
+        return None, "Сервер не отвечает"
+    return _read(response)

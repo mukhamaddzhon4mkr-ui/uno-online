@@ -177,7 +177,7 @@ async def handle_room(websocket, game_id, token):
             await websocket.close(code=4001)
             return
         
-        username = user.username
+        nickname = user.nickname or user.username
         user_id = user.id_users
         
         db_game = db.get(DbGame, game_id)
@@ -192,7 +192,7 @@ async def handle_room(websocket, game_id, token):
         rooms[game_id] = Room(game_id, room_code)
     room = rooms[game_id]
     
-    client = ({"ws": websocket, "user_id": user_id, "name": username})
+    client = ({"ws": websocket, "user_id": user_id, "name": nickname})
     room.clients.append(client)
 
     with Session(autoflush=True, bind=engine) as db:
