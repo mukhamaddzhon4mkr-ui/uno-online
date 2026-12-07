@@ -1,5 +1,6 @@
 ﻿import tkinter as tk
 import base64
+import math
 import os
 import tempfile
 from tkinter import filedialog
@@ -20,6 +21,7 @@ FIELD_BORDER = "#d5dde6"
 GREEN = "#27ae60"
 BLUE = "#2f5597"
 RED = "#b42318"
+GOLD = "#f2c744"
 GREY = "#7a8a9a"
 INK = "#1f2a37"
 
@@ -541,12 +543,88 @@ class App(tk.Tk):
         if raised:
             self.canvas.create_rectangle(x - 2, y - 2, x + w + 2, y + h + 2, outline="#ffe37a", width=2, tags = tags)
 
-    def draw_player(self, x, y, name, count):
+    def draw_back(self, x, y, w, h):
+        # рубашка: светлая рамка, чёрное поле и красный овал UNO
+        tags = ("screen", "card")
+        self.canvas.create_rectangle(x + 4, y + 5, x + w + 4, y + h + 5, fill="#1d5c3d", outline="", tags=tags)
+        self.canvas.create_rectangle(x, y, x + w, y + h, fill="#f6f3ea", outline="", tags=tags)
+        self.canvas.create_rectangle(x + 3, y + 3, x + w - 3, y + h - 3, fill="#1b1b1b", outline="", tags=tags)
+        rotated_oval(self.canvas, x + w / 2, y + h / 2, w * 0.33, h * 0.26, -20, fill="#d0342c", outline="", tags=tags)
+        self.canvas.create_text(x + w / 2, y + h / 2, text="UNO", fill="#ffffff", font=("Segoe UI", max(6, int(w * 0.19)), "bold"), angle=-20, tags=tags)
+
+    def draw_direction(self, direction):
+        # дуга со стрелкой показывает, в какую сторону идёт ход
+        bbox = (350, 190, 650, 310)
+        if direction == 1:
+            start, extent = 160, -140
+        else:
+            start, extent = 20, 140
+
+        self.canvas.create_arc(bbox[0], bbox[1], bbox[2], bbox[3], start=start, extent=extent,
+                               style="arc", outline=GOLD, width=5, dash=(12, 9), tags="screen")
+
+        # наконечник в конце дуги
+        angle = start + extent
+        rad = math.radians(angle)
+        cx = (bbox[0] + bbox[2]) / 2
+        cy = (bbox[1] + bbox[3]) / 2
+        rx = (bbox[2] - bbox[0]) / 2
+        ry = (bbox[3] - bbox[1]) / 2
+
+        px = cx + rx * math.cos(rad)
+        py = cy - ry * math.sin(rad)
+
+        step = 1
+        if extent < 0:
+            step = -1
+
+        tx = -rx * math.sin(rad) * step
+        ty = -ry * math.cos(rad) * step
+        length = math.sqrt(tx * tx + ty * ty)
+        tx = tx / length
+        ty = ty / length
+
+        self.canvas.create_polygon(
+            px + tx * 14, py + ty * 14,
+            px - tx * 6 - ty * 8, py - ty * 6 + tx * 8,
+            px - tx * 6 + ty * 8, py - ty * 6 - tx * 8,
+            fill=GOLD, outline="", tags="screen")
+
+    @staticmethod
+    def cards_word(count):
+        # 1 карта, 2 карты, 5 карт
+        if count % 10 == 1 and count % 100 != 11:
+            return "карта"
+        if count % 10 in (2, 3, 4) and count % 100 not in (12, 13, 14):
+            return "карты"
+        return "карт"
+
+    def draw_player(self, x, y, name, count, cards_on_right=True):
         tags = ("screen", "player")
-        self.canvas.create_oval(x - 26, y - 26, x + 26, y + 26, fill = "#e9f0f7", outline="#ffffff", width=2, tags=tags)
-        self.canvas.create_text(x, y + 2, text=name[0], fill="#22303f", font=("Segoe UI", 15, "bold"), tags=tags)
-        self.canvas.create_text(x, y + 42, text=name, fill="#ffffff", font=("Segoe UI", 11, "bold"), tags=tags)
-        self.canvas.create_text(x, y + 60, text=f"{count} карт", fill="#dfe8f2", font=("Segoe UI", 10, "bold"), tags=tags)
+
+        # рубашки веером
+        shown = count
+        if shown > 4:
+            shown = 4
+        if cards_on_right:
+            start_x = x + 44
+        else:
+            start_x = x - 44 - shown * 18
+
+        for i in range(shown):
+            self.draw_back(start_x + i * 18, y - 36 + i * 2, 44, 62)
+
+        # аватар с первой буквой
+        self.canvas.create_oval(x - 30, y - 30, x + 30, y + 30, fill="#eef3f7", outline="#ffffff", width=2, tags=tags)
+        self.canvas.create_text(x, y + 1, text=name[0].upper(), fill="#22303f", font=("Segoe UI", 17, "bold"), tags=tags)
+
+        # плашка с ником
+        round_rect(self.canvas, x - 72, y + 38, x + 72, y + 62, 12, fill="#26303b", outline="", tags=tags)
+        self.canvas.create_text(x, y + 50, text=self.short_name(name), fill="#ffffff", font=("Segoe UI", 10, "bold"), tags=tags)
+
+        # плашка с числом карт
+        round_rect(self.canvas, x - 48, y + 68, x + 48, y + 90, 11, fill="#2f6b4a", outline="", tags=tags)
+        self.canvas.create_text(x, y + 79, text=f"{count} {self.cards_word(count)}", fill="#cfe9d7", font=("Segoe UI", 10, "bold"), tags=tags)
         
     def open_table(self, game_id, room_code):
         token = api.get_token()
@@ -617,8 +695,15 @@ class App(tk.Tk):
         self.canvas.create_oval(90, 70, 910, 580, outline="#378a58", width=36, tags="screen")
 
         self.canvas.create_rectangle(0, 0, WIDTH, 56, fill="#1f2a37", outline="", tags="screen")
-        self.canvas.create_text(20, 28, text=f"комната {self.room_code}", anchor="w", fill="#b9c6d6", font=("Segoe UI", 12), tags="screen")
-        self.canvas.create_text(980, 28, text=f"{self.nickname} · выйти", anchor="e", fill="#ffffff", font=("Segoe UI", 12, "bold"), tags=("screen", "leave"))
+
+        # плашка с кодом комнаты по центру
+        round_rect(self.canvas, 400, 14, 600, 44, 15, fill="#26303b", outline="#3a4552", tags="screen")
+        self.canvas.create_text(500, 29, text=f"комната {self.room_code}", fill="#e6edf5", font=("Segoe UI", 11, "bold"), tags="screen")
+
+        # ник справа
+        self.draw_avatar_icon(806, 28, 28)
+        self.canvas.create_text(828, 28, text=self.short_name(self.nickname), anchor="w", fill="#ffffff", font=("Segoe UI", 11, "bold"), tags="screen")
+        self.canvas.create_text(980, 28, text="выйти", anchor="e", fill="#b9c6d6", font=("Segoe UI", 11), tags=("screen", "leave"))
         self.canvas.tag_bind("leave", "<Button-1>", self.show_lobby_again)
 
         if self.table_state is None:
@@ -648,33 +733,37 @@ class App(tk.Tk):
             if player["name"] != self.nickname:
                 others.append(player)
 
-        places = [(500, 96), (120, 290), (880, 290)]
+        # соперники: верх, слева, справа
+        places = [(500, 96, True), (120, 290, True), (880, 290, False)]
         for i in range(len(others)):
             if i < len(places):
-                self.draw_player(places[i][0], places[i][1], others[i]["name"], others[i]["count"])
+                place = places[i]
+                self.draw_player(place[0], place[1], others[i]["name"], others[i]["count"], place[2])
 
-        self.canvas.create_rectangle(292, 248, 382, 380, fill="#3d4650", outline="", tags="screen")
-        self.canvas.create_rectangle(286, 242, 376, 374, fill="#59636e", outline="", tags="screen")
-        self.canvas.create_rectangle(280, 236, 370, 368, fill="#6b7682", outline="", tags="screen")
-        self.canvas.create_text(325, 300, text=str(state["deck"]), fill="#ffffff", font=("Segoe UI", 20, "bold"), tags="screen")
-        self.canvas.create_text(325, 402, text="Колода", fill="#dfe8f2", font=("Segoe UI", 10), tags="screen")
+        self.draw_direction(state["direction"])
 
+        # колода из трёх рубашек со счётчиком
+        for i in range(3):
+            self.draw_back(286 + i * 5, 240 + i * 4, 100, 140)
+
+        self.canvas.create_oval(326, 298, 366, 338, fill="#26303b", outline="#ffffff", width=2, tags="screen")
+        self.canvas.create_text(346, 318, text=str(state["deck"]), fill="#ffffff", font=("Segoe UI", 14, "bold"), tags="screen")
+        self.canvas.create_text(346, 402, text="Колода", fill="#dfe8f2", font=("Segoe UI", 10, "bold"), tags="screen")
+
+        # верхняя карта
         top = state["top"]
         label = VALUE_LABELS.get(top["value"], top["value"])
         self.draw_card(430, 232, 100, 145, top["color"], label)
+        self.canvas.create_text(480, 402, text="Сброс", fill="#dfe8f2", font=("Segoe UI", 10, "bold"), tags="screen")
 
+        # цвет, которым нужно ходить
         color = state["color"]
-        self.canvas.create_oval(556, 246, 578, 268, fill=CARD_COLORS[color], outline="#ffffff", width=2, tags="screen")
-        self.canvas.create_text(586, 257, text=COLOR_NAMES[color], anchor="w", fill="#ffffff", font=("Segoe UI", 11, "bold"), tags="screen")
+        self.canvas.create_oval(556, 288, 578, 310, fill=CARD_COLORS[color], outline="#ffffff", width=2, tags="screen")
+        self.canvas.create_text(586, 299, text=COLOR_NAMES[color], anchor="w", fill="#ffffff", font=("Segoe UI", 11, "bold"), tags="screen")
 
         current = players[state["turn"]]
-        if current["name"] == self.nickname:
-            turn_text = "Твой ход"
-        else:
-            turn_text = f"Ход: {current['name']}"
-        self.canvas.create_text(500, 28, text=turn_text, fill="#8fe0a8", font=("Segoe UI", 13, "bold"), tags="screen")
-
         pending = state.get("pending")
+
         if state["finished"]:
             status_text = f"Победил {state['winner']}"
         elif pending == self.nickname:
@@ -682,11 +771,13 @@ class App(tk.Tk):
         elif pending is not None:
             status_text = f"{pending} не сказал UNO - жми UNO, чтобы поймать"
         elif current["name"] == self.nickname:
-            status_text = "Кликни карту, чтобы сходить"
+            status_text = "Твой ход"
         else:
             status_text = "Ждём хода соперника"
 
-        self.table_status = self.canvas.create_text(500, 428, text=status_text, fill="#e6f0e9", font=("Segoe UI", 12), tags="screen")
+        # плашка со статусом
+        round_rect(self.canvas, 300, 418, 700, 446, 14, fill="#26303b", outline="", tags="screen")
+        self.table_status = self.canvas.create_text(500, 432, text=status_text, fill="#e6f0e9", font=("Segoe UI", 11), tags="screen")
 
         self.draw_hand()
 
